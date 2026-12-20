@@ -81,7 +81,8 @@ object RouteStore {
                     m["imported"]?.toLongOrNull() ?: f.lastModified(), m["used"]?.toLongOrNull())
             }.getOrNull()
         } ?: emptyList()
-        _library.value = list.sortedWith(compareByDescending<SavedRoute> { it.lastUsedMs ?: 0L } // 0L: a Long like the dates (0 crashed the sort).thenByDescending { it.importedMs })
+        // 0L, a Long like the dates: an Int 0 made the sort crash when some routes were never used.
+        _library.value = list.sortedWith(compareByDescending<SavedRoute> { it.lastUsedMs ?: 0L }.thenByDescending { it.importedMs })
         val active = list.firstOrNull { it.id == _activeId.value }
         if (active == null && _activeId.value != null) setActive(null)
         // Keep the same Route object while it does not change (screens compare it by identity).
