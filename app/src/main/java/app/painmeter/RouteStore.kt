@@ -122,7 +122,8 @@ object RouteStore {
     fun importRoutes(uris: List<Uri>, activate: Boolean = false): String? {
         val errors = mutableListOf<String>()
         for (uri in uris) {
-            val name = displayName(uri)?.removeSuffix(".gpx") ?: "Route"
+            // Reading the name can fail too (permission to the file withdrawn): inside the guard.
+            val name = runCatching { displayName(uri) }.getOrNull()?.removeSuffix(".gpx") ?: "Route"
             runCatching {
                 val text = app.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
                     ?: error("cannot open the file")

@@ -86,9 +86,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashGuard.install(this)
+        val crash = CrashGuard.takeLastCrash()
+        // Died at launch last time: start without the active route, which is then the likely cause.
+        val startupCrash = crash != null && crash.first < 20_000
+        if (startupCrash) getSharedPreferences("routes", MODE_PRIVATE).edit().remove("active").apply()
         RideController.init(this)
+        if (crash != null) showCrashReport(crash.second, startupCrash)
         hasLocation = locationGranted()
-        handleIncoming(intent)
+        // A file opened from another app is imported once: not again when Android re-creates the
+        // screen or relaunches it from the recent apps (the file's read permission is gone by then).
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0 && !startupCrash) {
+            handleIncoming(intent)
+        }
+        setIntent(Intent(this, MainActivity::class.java))
 
         // Android 15 draws apps under the status bar and the navigation buttons: keep every screen
         // inside the safe area so nothing ends up behind the system buttons.
@@ -308,6 +319,25 @@ class MainActivity : ComponentActivity() {
         handleIncoming(intent)
     }
 
+    /** Tells the rider the app closed unexpectedly, with the report to send for a fix. */
+    private fun showCrashReport(report: String, routeCleared: Boolean) {
+        val first = report.lineSequence().take(3).joinToString("\n")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Painmeter closed unexpectedly")
+            .setMessage(
+                (if (routeCleared) "It happened at launch, so the active route was set aside (it stays in the library).\n\n" else "") +
+                    first,
+            )
+            .setPositiveButton("Share report") { _, _ ->
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Painmeter crash report")
+                    .putExtra(Intent.EXTRA_TEXT, report)
+                startActivity(Intent.createChooser(send, "Share the crash report"))
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     /** A .gpx opened or shared from another app becomes the route. */
     private fun handleIncoming(intent: Intent?) {
         val uri = when (intent?.action) {
@@ -320,7 +350,8 @@ class MainActivity : ComponentActivity() {
             else -> null
         } ?: return
         if (RideController.isActive) return
-        routesMessage = RouteStore.importRoute(uri) ?: "Route imported and selected"
+        routesMessage = runCatching { RouteStore.importRoute(uri) }.getOrElse { "Cannot read this file (${it.message})" }
+            ?: "Route imported and selected"
         screen = Screen.ROUTES
     }
 

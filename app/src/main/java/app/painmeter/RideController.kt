@@ -387,11 +387,14 @@ object RideController {
     private var finishedAtMs = 0L
 
     /** Profile and climbs of any route, for the route preview (in the background). */
-    suspend fun analyse(route: app.painmeter.core.route.Route): Pair<app.painmeter.core.climb.RouteProfile, List<app.painmeter.core.climb.RouteClimb>> {
+    suspend fun analyse(route: app.painmeter.core.route.Route): Pair<app.painmeter.core.climb.RouteProfile, List<app.painmeter.core.climb.RouteClimb>>? {
         val settings = Settings.current.value.climbs
         return withContext(Dispatchers.Default) {
-            val profile = app.painmeter.core.climb.RouteProfile(route) { lat, lon -> ElevationStore.elevationNow(lat, lon) }
-            profile to app.painmeter.core.climb.ClimbFinder.find(profile, settings)
+            // A route that cannot be analysed shows no profile, rather than closing the app.
+            runCatching {
+                val profile = app.painmeter.core.climb.RouteProfile(route) { lat, lon -> ElevationStore.elevationNow(lat, lon) }
+                profile to app.painmeter.core.climb.ClimbFinder.find(profile, settings)
+            }.getOrNull()
         }
     }
 
@@ -400,12 +403,16 @@ object RideController {
         val route = RouteStore.route.value ?: run { routeProfile = null; _routeClimbs.value = emptyList(); return }
         val settings = Settings.current.value.climbs
         scope.launch {
-            val profile = withContext(Dispatchers.IO) {
-                app.painmeter.core.climb.RouteProfile(route) { lat, lon -> ElevationStore.elevationNow(lat, lon) }
+            // Any failure leaves the route without profile and climbs instead of closing the app.
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val profile = app.painmeter.core.climb.RouteProfile(route) { lat, lon -> ElevationStore.elevationNow(lat, lon) }
+                    profile to app.painmeter.core.climb.ClimbFinder.find(profile, settings)
+                }.getOrNull()
             }
             if (RouteStore.route.value !== route) return@launch
-            routeProfile = profile
-            _routeClimbs.value = withContext(Dispatchers.Default) { app.painmeter.core.climb.ClimbFinder.find(profile, settings) }
+            routeProfile = result?.first
+            _routeClimbs.value = result?.second ?: emptyList()
         }
     }
 
